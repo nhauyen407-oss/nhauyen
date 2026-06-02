@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chấm Điểm Phát Âm Tiếng Trung</title>
+    <script src="https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@latest/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f5f7fb;
+            color: #333;
+            max-width: 600px;
+            margin: 40px auto;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            background: #fff;
+        }
+        h1 { text-align: center; color: #2c3e50; }
+        .config-box, .app-box {
+            margin-bottom: 20px;
+            padding: 15px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+        }
+        label { font-weight: bold; display: block; margin-top: 10px; }
+        input[type="text"], textarea {
+            width: 100%; padding: 10px; margin-top: 5px;
+            border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;
+        }
+        textarea { font-size: 18px; resize: vertical; }
+        button {
+            width: 100%; padding: 12px; background-color: #3b82f6; color: white;
+            border: none; border-radius: 6px; font-size: 16px; font-weight: bold;
+            cursor: pointer; margin-top: 15px; transition: background 0.2s;
+        }
+        button:hover { background-color: #2563eb; }
+        button:disabled { background-color: #94a3b8; cursor: not-allowed; }
+        #status { text-align: center; font-weight: bold; margin: 10px 0; color: #64748b; }
+        .result-card {
+            margin-top: 20px; padding: 15px; border-radius: 8px;
+            background-color: #f8fafc; border-left: 5px solid #3b82f6;
+            display: none;
+        }
+        .score { font-size: 24px; font-weight: bold; color: #10b981; }
+        .details { margin-top: 10px; font-size: 14px; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+    <h1>🇨🇳 Chấm Điểm Phát Âm</h1>
+
+    <div class="config-box">
+        <h3>1. Cấu hình Azure Speech API</h3>
+        <label for="apiKey">Azure Speech Key:</label>
+        <input type="text" id="apiKey" placeholder="Nhập Speech API Key của bạn...">
+        
+        <label for="region">Region:</label>
+        <input type="text" id="region" value="eastus" placeholder="Ví dụ: eastus, southeastasia...">
+    </div>
+
+    <div class="app-box">
+        <h3>2. Luyện phát âm</h3>
+        <label for="referenceText">Câu tiếng Trung mẫu (Giản thể):</label>
+        <textarea id="referenceText" rows="2">你好，很高兴认识你。</textarea>
+
+        <button id="startBtn">🎤 Nhấn vào đây và Bắt đầu nói</button>
+        <div id="status">Sẵn sàng.</div>
+    </div>
+
+    <div id="resultCard" class="result-card">
+        <h3>Kết quả đánh giá:</h3>
+        <div>Điểm tổng quan (Pronunciation Score): <span id="accuracyScore" class="score">0</span>/100</div>
+        
+        <div class="details">
+            <p>• Độ chính xác từng từ (Accuracy): <span id="accDetail">0</span></p>
+            <p>• Độ lưu loát (Fluency): <span id="fluencyDetail">0</span></p>
+            <p>• Ngữ điệu (Prosody/Completeness): <span id="prosodyDetail">0</span></p>
+        </div>
+        <hr>
+        <div id="wordDetails"></div>
+    </div>
+
+    <script>
+        const startBtn = document.getElementById('startBtn');
+        const statusDiv = document.getElementById('status');
+        const resultCard = document.getElementById('resultCard');
+
+        let recognizer;
+
+        startBtn.addEventListener('click', async () => {
+            const subscriptionKey = document.getElementById('apiKey').value.trim();
+            const serviceRegion = document.getElementById('region').value.trim();
+            const referenceText = document.getElementById('referenceText').value.trim();
+
+            if (!subscriptionKey || !serviceRegion) {
+                alert('Vui lòng nhập đầy đủ API Key và Region!');
+                return;
+            }
+            if (!referenceText) {
+                alert('Vui lòng nhập câu tiếng Trung cần phát âm!');
+                return;
+            }
+
+            // 1. Cấu hình Azure Speech
+            const speechConfig = SpeechSDK.SpeechConfig.fromSubscription(subscriptionKey, serviceRegion);
+            // Thiết lập ngôn ngữ là tiếng Trung Quốc đại lục (zh-CN)
+            speechConfig.speechRecognitionLanguage = "zh-CN"; 
+
+            const audioConfig = SpeechSDK.AudioConfig.fromDefaultMicrophoneInput();
+
+            // 2. Cấu hình tính năng Chấm điểm phát âm (Pronunciation Assessment)
+            // Nhận diện theo cụm từ/câu mẫu (PhonemeLevel: chi tiết âm tiết, Fluency: độ lưu loát)
+            const pronunciationAssessmentConfig = new SpeechSDK.PronunciationAssessmentConfig(
+                referenceText,
+                SpeechSDK.PronunciationAssessmentGradingSystem.HundredMark,
+                SpeechSDK.PronunciationAssessmentGranularity.Phoneme,
+                true
+            );
+
+            // 3. Khởi tạo bộ nhận diện
+            recognizer = new SpeechSDK.SpeechRecognizer(speechConfig, audioConfig);
+            pronunciationAssessmentConfig.applyTo(recognizer);
+
+            // Cập nhật giao diện khi đang ghi âm
+            statusDiv.innerText = "🎤 Đang nghe... Hãy nói câu tiếng Trung trên!";
+            statusDiv.style.color = "#ef4444";
+            startBtn.disabled = true;
+
+            // 4. Bắt đầu nhận diện và chấm điểm (Xử lý 1 câu)
+            recognizer.recognizeOnceAsync(
+                result => {
+                    statusDiv.innerText = "Đã nhận diện xong. Đang tính điểm...";
+                    statusDiv.style.color = "#64748b";
+                    
+                    if (result.reason === SpeechSDK.ResultReason.RecognizedSpeech) {
+                        // Lấy kết quả chấm điểm từ JSON trả về
+                        const pronunciationResult = SpeechSDK.PronunciationAssessmentResult.fromResult(result);
+                        
+                        if (pronunciationResult) {
+                            // Hiển thị điểm số
+                            document.getElementById('accuracyScore').innerText = Math.round(pronunciationResult.pronunciationScore);
+                            document.getElementById('accDetail').innerText = Math.round(pronunciationResult.accuracyScore) + "/100";
+                            document.getElementById('fluencyDetail').innerText = Math.round(pronunciationResult.fluencyScore) + "/100";
+                            document.getElementById('prosodyDetail').innerText = Math.round(pronunciationResult.prosodyScore) + "/100";
+
+                            // Chi tiết từng từ (Đúng/Sai thế nào)
+                            let wordHtml = "<strong>Chi tiết từng từ:</strong><br>";
+                            pronunciationResult.words.forEach(word => {
+                                let color = word.accuracyScore > 80 ? "green" : (word.accuracyScore > 50 ? "orange" : "red");
+                                wordHtml += `<span style="color: ${color}; font-size: 20px; margin-right: 10px;" title="Điểm: ${word.accuracyScore}">
+                                                ${word.word} (${Math.round(word.accuracyScore)})
+                                             </span>`;
+                            });
+                            document.getElementById('wordDetails').innerHTML = wordHtml;
+                            
+                            resultCard.style.display = "block";
+                        }
+                    } else {
+                        statusDiv.innerText = "Không nhận diện được giọng nói hoặc lỗi cấu hình. Thử lại!";
+                    }
+                    
+                    // Reset nút bấm
+                    startBtn.disabled = false;
+                    startBtn.innerText = "🎤 Nhấn vào đây và Bắt đầu nói";
+                    recognizer.close();
+                },
+                err => {
+                    console.error(err);
+                    statusDiv.innerText = "Lỗi kết nối API: " + err;
+                    startBtn.disabled = false;
+                    recognizer.close();
+                }
+            );
+        });
+    </script>
+</body>
+</html>
